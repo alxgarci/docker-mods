@@ -18,8 +18,6 @@ services:
       - /dev/dri:/dev/dri
 ```
 
-Separate multiple mods with `|`. If migrating from the standalone script, remove its `/custom-cont-init.d` mount or its `10-plex-vdenc` entry before recreating Plex. The mod uses its own startup hook and requires no activation file. [LinuxServer Docker Mods](https://github.com/linuxserver/docker-mods)
-
 The startup log shows `[plex-h265-low-power] Intel HEVC VAAPI wrapper ready.` During an eligible transcode, the `Plex Transcoder` command line should include `hevc_vaapi` and `-low_power 1`.
 
 ## Why it helps
