@@ -1,0 +1,53 @@
+#!/usr/bin/with-contenv bash
+
+mod=/usr/local/lib/plex-h265-low-power
+transcoder='/usr/lib/plexmediaserver/Plex Transcoder'
+original="$transcoder.plex-vdenc-original"
+ready=/run/plex-h265-low-power.ready
+
+rm -f -- "$ready" || exit 0
+if [[ $(uname -m) != x86_64 || ! -x "$mod/supervisor" ]]; then
+    echo '[plex-h265-low-power] This mod requires a Linux x86-64 container.'
+    exit 0
+fi
+
+intel=false
+for device in /dev/dri/renderD*; do
+    vendor="/sys/class/drm/${device##*/}/device/vendor"
+    if [[ -c "$device" && -r "$vendor" && $(< "$vendor") == 0x8086 ]]; then
+        intel=true
+        break
+    fi
+done
+if [[ $intel == false ]]; then
+    echo '[plex-h265-low-power] No Intel render device is available to Plex.'
+    exit 0
+fi
+
+if [[ ! -x "$transcoder" || -L "$transcoder" ]]; then
+    echo '[plex-h265-low-power] Plex Transcoder is unavailable at its expected path.'
+    exit 0
+fi
+
+# Keep the vendor executable next to the wrapper for its relative library paths.
+# On a restart, the package updater may have replaced the wrapper with a new ELF.
+if grep -aFxq '# plex-vdenc-wrapper' "$transcoder"; then
+    if [[ ! -x "$original" || "$original" -ef "$transcoder" ]]; then
+        echo '[plex-h265-low-power] Existing wrapper cannot be upgraded without its original executable.'
+        exit 0
+    fi
+elif [[ $(od -An -N4 -tx1 -- "$transcoder" | tr -d ' \n') != 7f454c46 ]]; then
+    echo '[plex-h265-low-power] Existing Plex Transcoder is not the vendor ELF.'
+    exit 0
+elif [[ ! "$transcoder" -ef "$original" ]] && ! ln -fT -- "$transcoder" "$original"; then
+    exit 0
+fi
+
+temporary=$(mktemp "${transcoder}.vdenc.XXXXXX") || exit 0
+trap 'rm -f -- "$temporary"' EXIT
+if install -m 0755 -- "$mod/transcoder" "$temporary" &&
+   mv -fT -- "$temporary" "$transcoder" && touch "$ready"; then
+    echo '[plex-h265-low-power] Intel HEVC VAAPI wrapper ready.'
+else
+    echo '[plex-h265-low-power] Wrapper setup failed. Plex will use its standard transcode settings.'
+fi

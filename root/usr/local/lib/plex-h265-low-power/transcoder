@@ -1,0 +1,56 @@
+#!/bin/bash
+# plex-vdenc-wrapper
+
+original='/usr/lib/plexmediaserver/Plex Transcoder.plex-vdenc-original'
+supervisor=/usr/local/lib/plex-h265-low-power/supervisor
+
+if [[ ! -f /run/plex-h265-low-power.ready ]]; then
+    exec -a "$0" "$original" "$@"
+fi
+
+args=("$@")
+input_seen=false
+encoder_index=-1
+render_node=
+output_format=
+for ((index = 0; index + 1 < ${#args[@]}; index++)); do
+    case "${args[index]}" in
+        -i) input_seen=true ;;
+        -c|-codec|-codec:0|-c:v|-c:v:0|-codec:v|-codec:v:0|-vcodec)
+            if [[ $input_seen == true && ${args[index + 1]} == hevc_vaapi ]]; then
+                if ((encoder_index >= 0)); then
+                    exec -a "$0" "$original" "$@"
+                fi
+                encoder_index=$((index + 2))
+            fi
+            ;;
+        -init_hw_device)
+            case "${args[index + 1]}" in
+                vaapi=*)
+                    # Restrict the change to an unambiguous Intel iHD device.
+                    if [[ -n "$render_node" || ! ${args[index + 1]} =~ ^vaapi=[^:]+:(/dev/dri/renderD[0-9]+)(,driver=iHD)?$ ]]; then
+                        exec -a "$0" "$original" "$@"
+                    fi
+                    if [[ -z ${BASH_REMATCH[2]} && ${LIBVA_DRIVER_NAME:-} != iHD ]]; then
+                        exec -a "$0" "$original" "$@"
+                    fi
+                    render_node=${BASH_REMATCH[1]}
+                    ;;
+            esac
+            ;;
+        -f) output_format=${args[index + 1]} ;;
+        -low_power*) exec -a "$0" "$original" "$@" ;;
+    esac
+done
+
+if ((encoder_index >= 0)) && [[ -n "$render_node" && -c "$render_node" ]]; then
+    vendor="/sys/class/drm/${render_node##*/}/device/vendor"
+    if [[ -r "$vendor" && $(< "$vendor") == 0x8086 ]]; then
+        if [[ $output_format == ssegment && ${args[-1]} == 'media-%05d.ts' && -x "$supervisor" ]]; then
+            exec "$supervisor" "$original" "$0" "$encoder_index" "$@"
+        fi
+        exec -a "$0" "$original" "${args[@]:0:encoder_index}" -low_power 1 "${args[@]:encoder_index}"
+    fi
+fi
+
+exec -a "$0" "$original" "$@"
