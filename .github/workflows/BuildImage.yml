@@ -1,64 +1,40 @@
-name: Build Image
+name: Publish Plex Docker Mod
 
 on:
   push:
-  pull_request_target:
+    branches: [plex-h265-low-power]
   workflow_dispatch:
-    inputs:
-      mod_version:
-        type: string
-        required: false
 
-env:
-  GITHUB_REPO: "linuxserver/docker-mods" #don't modify
-  ENDPOINT: "linuxserver/mods" #don't modify
-  BASEIMAGE: "replace_baseimage" #replace
-  MODNAME: "replace_modname" #replace
-  MOD_VERSION: ${{ inputs.mod_version }} #don't modify
-  MULTI_ARCH: "true" #set to false if not needed
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-plex-h265-low-power
+  cancel-in-progress: false
 
 jobs:
-  set-vars:
+  publish:
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/plex-h265-low-power'
     steps:
-      - name: Set Vars
-        id: outputs
-        run: |
-          echo "GITHUB_REPO=${{ env.GITHUB_REPO }}" >> $GITHUB_OUTPUT
-          echo "ENDPOINT=${{ env.ENDPOINT }}" >> $GITHUB_OUTPUT
-          echo "BASEIMAGE=${{ env.BASEIMAGE }}" >> $GITHUB_OUTPUT
-          echo "MODNAME=${{ env.MODNAME }}" >> $GITHUB_OUTPUT
-          echo "MULTI_ARCH=${{ env.MULTI_ARCH }}" >> $GITHUB_OUTPUT
-          if [[ -z "${{ env.MOD_VERSION }}" ]]; then
-            # **** If the mod needs to be versioned, set the versioning logic below. Otherwise leave as is. ****
-            MOD_VERSION=""
-          else
-            MOD_VERSION=${{ env.MOD_VERSION }}
-            echo "MOD_VERSION_OVERRIDE=true" >> $GITHUB_OUTPUT
-          fi
-          echo "MOD_VERSION=${MOD_VERSION}" >> $GITHUB_OUTPUT
-    outputs:
-      GITHUB_REPO: ${{ steps.outputs.outputs.GITHUB_REPO }}
-      ENDPOINT: ${{ steps.outputs.outputs.ENDPOINT }}
-      BASEIMAGE: ${{ steps.outputs.outputs.BASEIMAGE }}
-      MODNAME: ${{ steps.outputs.outputs.MODNAME }}
-      MULTI_ARCH: ${{ steps.outputs.outputs.MULTI_ARCH }}
-      MOD_VERSION: ${{ steps.outputs.outputs.MOD_VERSION }}
-      MOD_VERSION_OVERRIDE: ${{ steps.outputs.outputs.MOD_VERSION_OVERRIDE }}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
-  build:
-    uses: linuxserver/github-workflows/.github/workflows/docker-mod-builder.yml@v1
-    needs: set-vars
-    secrets:
-      CR_USER: ${{ secrets.CR_USER }}
-      CR_PAT: ${{ secrets.CR_PAT }}
-      DOCKERUSER: ${{ secrets.DOCKERUSER }}
-      DOCKERPASS: ${{ secrets.DOCKERPASS }}
-    with:
-      GITHUB_REPO: ${{ needs.set-vars.outputs.GITHUB_REPO }}
-      ENDPOINT: ${{ needs.set-vars.outputs.ENDPOINT }}
-      BASEIMAGE: ${{ needs.set-vars.outputs.BASEIMAGE }}
-      MODNAME: ${{ needs.set-vars.outputs.MODNAME }}
-      MULTI_ARCH: ${{ needs.set-vars.outputs.MULTI_ARCH }}
-      MOD_VERSION: ${{ needs.set-vars.outputs.MOD_VERSION }}
-      MOD_VERSION_OVERRIDE: ${{ needs.set-vars.outputs.MOD_VERSION_OVERRIDE }}
+      - name: Build and verify the single-layer mod
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          image="ghcr.io/${OWNER,,}/mods:plex-h265-low-power"
+          docker build --platform linux/amd64 --provenance=false -t "$image" .
+          test "$(docker image inspect --format '{{len .RootFS.Layers}}' "$image")" = 1
+
+      - name: Publish to GitHub Container Registry
+        env:
+          OWNER: ${{ github.repository_owner }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${OWNER,,}/mods:plex-h265-low-power"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$OWNER" --password-stdin
+          docker push "$image"
